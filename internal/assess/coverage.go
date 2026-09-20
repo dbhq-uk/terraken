@@ -58,6 +58,19 @@ const (
 
 	// Work Terraform has already decided to postpone.
 	GapDeferred = "changes-deferred"
+
+	// Destroyed types the data-loss list does not carry, so whether
+	// destroying them loses anything was never established.
+	//
+	// IT IS A GAP AND NOT AN ANNOTATION, and that is the whole design. The
+	// per-finding caveat fires on an unrecognised PROVIDER, so a type from a
+	// curated provider that is simply not on the list - aws_review_probe, and
+	// most of the aws surface - was ranked on its action alone with nothing
+	// saying the question had gone unasked. Annotating every one of those
+	// would put the caveat on the majority of destroys in a typical plan, and
+	// a caveat that appears everywhere stops being read. Said once, here,
+	// where the tool already names what it could not check.
+	GapDataLossUnassessed = "data-loss-not-assessed"
 )
 
 // Gap is one reason part of this plan could not be assessed.
@@ -171,6 +184,27 @@ func coverageOf(p *tfjson.Plan, st plan.Status, findings []Finding, drift int) C
 		})
 	}
 
+	// WHICH DESTROYS THE DATA QUESTION WAS ASKED FOR. The list is curated by
+	// type and recognised by provider prefix, and those are not the same
+	// boundary: a type from a curated provider that the list does not carry
+	// got no caveat at all, because knownProvider said yes. So the count is
+	// over types, not providers, and it is said once for the plan.
+	//
+	// TYPES AND NOT CHANGES. Fifty copies of one type is one unanswered
+	// question; counting it fifty times would make the number describe the
+	// size of the plan rather than the size of the silence.
+	if unlisted, destroyed := unassessedTypes(findings); unlisted > 0 {
+		c.Gaps = append(c.Gaps, Gap{
+			Code:  GapDataLossUnassessed,
+			Count: unlisted, Of: destroyed,
+			Detail: fmt.Sprintf("%d of %d destroyed %s %s not on terraken's data-loss "+
+				"list, so whether destroying %s loses anything that cannot be rebuilt "+
+				"from configuration has not been assessed",
+				unlisted, destroyed, pick(destroyed == 1, "type", "types"),
+				pick(unlisted == 1, "is", "are"), pick(unlisted == 1, "it", "them")),
+		})
+	}
+
 	// NIL AND EMPTY ARE THE SAME SILENCE, and the first version of this got
 	// that wrong. It treated an empty array as proof that refresh had run and
 	// found nothing, which would have been a useful distinction if it existed.
@@ -265,6 +299,32 @@ func coverageOf(p *tfjson.Plan, st plan.Status, findings []Finding, drift int) C
 	c.Drift = drift
 	c.Headline = coverageHeadline(c)
 	return c
+}
+
+// unassessedTypes counts the distinct resource types this plan destroys that
+// the data-loss list does not carry, and how many distinct types it destroys
+// in all.
+//
+// KindUnsupported is excluded from both sides. An operation this build cannot
+// read says nothing about whether it destroys anything, so putting it in the
+// denominator would claim a destroy the plan never stated - and it already has
+// a gap of its own.
+func unassessedTypes(findings []Finding) (unlisted, destroyed int) {
+	seen := map[string]bool{}
+	for _, f := range findings {
+		if f.Kind != KindDelete && f.Kind != KindReplace {
+			continue
+		}
+		if f.Type == "" || seen[f.Type] {
+			continue
+		}
+		seen[f.Type] = true
+		destroyed++
+		if !IsDataLoss(f.Type) {
+			unlisted++
+		}
+	}
+	return unlisted, destroyed
 }
 
 // undeterminedChecks counts the check INSTANCES whose status is unknown, how
