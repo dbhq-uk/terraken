@@ -30,7 +30,8 @@ import (
 // without parsing prose, and so a reader can look one up.
 const (
 	// Attribute values Terraform will not know until the change runs. The
-	// oldest of the five and the only one already reported per resource.
+	// oldest of these and the only one already reported per resource. The
+	// count is deliberately not written down here: it has been wrong twice.
 	GapUnknownUntilApply = "unknown-until-apply"
 
 	// No drift recorded. Terraform only writes the array when something
